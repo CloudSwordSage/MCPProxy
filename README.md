@@ -12,6 +12,59 @@ MCPProxy 是一个运行在本机 Windows 桌面环境的 MCP（Model Context Pr
 
 ---
 
+## 安装
+
+### 从 GitHub Releases 安装（推荐）
+
+适用于 **Windows 11 x64**。在 [Releases](https://github.com/CloudSwordSage/MCPProxy/releases) 页面下载对应版本的 Windows 产物：
+
+| 文件 | 说明 |
+|---|---|
+| `MCPProxy-v<版本>-windows-amd64-installer.exe` | NSIS 安装程序，按向导安装并创建开始菜单与桌面快捷方式；缺少 WebView2 Runtime 时会自动检测并安装。 |
+| `MCPProxy-v<版本>-windows-amd64.exe` | 免安装便携版，下载后直接运行。 |
+| `MCPProxy-v<版本>-SHA256SUMS.txt` | 上述文件的 SHA-256 校验值。 |
+
+当前版本 **v0.1.0**：[下载页](https://github.com/CloudSwordSage/MCPProxy/releases/tag/v0.1.0)。
+
+- **系统要求**：Windows 11 x64；WebView2 Runtime（Windows 11 通常已内置；便携版运行前请确认已安装 Microsoft Edge WebView2 Runtime）。首次启动需要可用的 MCP stdio 服务器运行环境（如 Node.js、`uv` 或本地可执行文件），MCPProxy 只负责按配置启动和管理上游进程。
+- **安装程序**：默认按机器范围安装（需要管理员权限），安装到系统 `Program Files\MCPProxy\MCPProxy`，可执行文件名为 `MCPProxy.exe`。按向导完成安装后，通过开始菜单或桌面快捷方式启动。
+- **便携版**：将下载的 `MCPProxy-v0.1.0-windows-amd64.exe` 放到任意目录后双击运行即可，无需安装；也可以重命名为 `mcpproxy.exe` 后配合命令行参数使用。
+- **首次启动**：默认打开中文管理窗口，并自动创建 `%AppData%\MCPProxy\config.json`（默认监听端口 `8765`）；关闭窗口后程序驻留系统托盘并继续提供代理服务。
+- **升级或卸载**：安装版通过“设置 > 应用”卸载或在开始菜单卸载；便携版直接替换可执行文件；开机自启可在设置页或托盘菜单中随时关闭（对应当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 注册项）。
+
+```powershell
+# 在下载目录核对 SHA-256（与 SHA256SUMS.txt 中的值比较）
+Get-FileHash -Algorithm SHA256 .\MCPProxy-v0.1.0-windows-amd64.exe
+Get-FileHash -Algorithm SHA256 .\MCPProxy-v0.1.0-windows-amd64-installer.exe
+
+# 运行安装程序
+.\MCPProxy-v0.1.0-windows-amd64-installer.exe
+
+# 或直接运行便携版（支持 --hidden 与 --config 参数）
+.\MCPProxy-v0.1.0-windows-amd64.exe
+.\MCPProxy-v0.1.0-windows-amd64.exe --hidden
+.\MCPProxy-v0.1.0-windows-amd64.exe --config E:\path\to\config.json
+```
+
+### 从源码构建与安装
+
+先按下文“工具链与先决条件”准备 Go 1.26+、Wails CLI v3.1.0、Node.js 20+ 与 WebView2 Runtime，然后在仓库根目录执行：
+
+```powershell
+go mod download
+cd frontend; npm install; cd ..
+
+# 仅构建：生成前端并编译便携可执行文件 bin\mcpproxy.exe
+wails3 build
+
+# 打包：额外生成 NSIS 安装包 bin\MCPProxy-amd64-installer.exe（需要 NSIS/makensis）
+wails3 package
+```
+
+构建完成后可直接运行 `.\bin\mcpproxy.exe`，或运行生成的 `bin\MCPProxy-amd64-installer.exe` 按向导安装。Linux 与 macOS 的构建方式见下文。
+
+---
+
 ## 功能概览
 
 - **每服务器单上游实例**：首个需要该服务器的请求懒启动上游；并发首个请求合并为一次启动与握手；实例常驻直到手动停止、禁用、删除或应用退出。
@@ -413,3 +466,9 @@ Windows 11 桌面手工冒烟清单（建议发布前逐项确认）：
 | 浏览器/脚本访问返回 403 | 仅允许 `Host: 127.0.0.1:<port>` / `localhost:<port>` 与同源 `Origin: http://127.0.0.1:<port>` / `http://localhost:<port>`；代理不提供 CORS。 |
 | 开机自启未生效 | 确认已在设置页或托盘开启，检查当前用户注册表 Run 项；若使用 `--config`，确认自启参数保留了该路径。 |
 | 二次启动没有新窗口而是退出 | 设计行为：单实例锁唤起已有主窗口并退出新进程。 |
+
+---
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE) 许可，版权归 CloudSwordSage 所有。
