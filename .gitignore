@@ -9,13 +9,15 @@
 *.dll
 *.so
 *.dylib
-
 # Frontend
 /frontend/node_modules/
-/frontend/dist/
-
+frontend/dist/*
+!frontend/dist/.gitkeep
 # OS / IDE
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
+.task
+.wails
+bin

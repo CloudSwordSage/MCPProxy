@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=MCPProxy
+Comment=Local MCP proxy desktop application
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/mcpproxy.exe %u
+Terminal=false
+Type=Application
+Icon=mcpproxy.exe
+Categories=Utility;
+StartupWMClass=mcpproxy.exe
+
+ 
