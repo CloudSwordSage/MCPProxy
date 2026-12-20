@@ -1,0 +1,21 @@
+# Codegraph index
+.codegraph/
+
+# Go build output
+/bin/
+/build/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
