@@ -126,7 +126,9 @@ create_tag() {
   remote_tag="$(git ls-remote --tags "$REMOTE" "refs/tags/$NEXT_VERSION")" || fail "failed to check remote tag $NEXT_VERSION"
   [[ -z "$remote_tag" ]] || fail "tag $NEXT_VERSION already exists on $REMOTE"
 
-  git tag -a "$NEXT_VERSION" -m "MCPProxy $NEXT_VERSION" "$target"
+  git -c user.name="github-actions[bot]" \
+    -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+    tag -a "$NEXT_VERSION" -m "MCPProxy $NEXT_VERSION" "$target"
   if ! git push "$REMOTE" "refs/tags/$NEXT_VERSION"; then
     git tag -d "$NEXT_VERSION" >/dev/null 2>&1 || true
     fail "failed to push tag $NEXT_VERSION"
