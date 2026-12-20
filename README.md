@@ -353,6 +353,10 @@ go test -race ./...
 # 仅核心包（较慢的并发压力测试可用 -short 跳过）
 go test -race ./internal/...
 
+# 可选：使用真实 TexSolve MCP（默认 D:\TexSolve\bin\texsolve-mcp.exe，可用 MCPPROXY_TEXSOLVE_MCP 覆盖）
+# 验证多会话/多连接共享同一上游、持久化上下文共享，并监控 texsolve-mcp 进程始终只有一个
+go test -race ./internal/app -run TestTexSolveMCPSingleInstanceMultiSession -v
+
 # 前端类型检查与生产构建
 cd frontend; npm run build; cd ..
 
