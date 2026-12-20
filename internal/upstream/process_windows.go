@@ -5,6 +5,7 @@ package upstream
 import (
 	"fmt"
 	"os/exec"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -15,8 +16,13 @@ type windowsTree struct {
 }
 
 func configureProcessTreePlatform(cmd *exec.Cmd) {
-	// Windows tree termination is handled through a Job Object attached after
-	// process creation.
+	// The desktop app is a GUI process, so a console child launched without
+	// CREATE_NO_WINDOW allocates a visible console window. Tree termination is
+	// handled through a Job Object attached after process creation.
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_NO_WINDOW,
+	}
 }
 
 func newProcessTree(pid int) (processTree, error) {
