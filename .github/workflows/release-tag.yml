@@ -35,6 +35,11 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
       - name: Validate release merge and create tag
         env:
           EVENT_NAME: ${{ github.event_name }}
