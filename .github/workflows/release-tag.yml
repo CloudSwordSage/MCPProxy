@@ -1,0 +1,46 @@
+name: Release Tag
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: main 上待校验并标记的发行合并提交 SHA（留空使用当前 main 最新提交）
+        required: false
+        type: string
+      authorize_major:
+        description: 确认已获得本次 major 发行的明确授权
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-tag-main
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main with tags
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Validate release merge and create tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_SHA: ${{ github.sha }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+          AUTHORIZE_MAJOR: ${{ inputs.authorize_major }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/release.sh create-tag

@@ -1,0 +1,75 @@
+name: Release Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已创建且位于 main 的正式版本 Tag（例如 v0.1.0）
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ inputs.tag }}
+      sha: ${{ steps.verify.outputs.sha }}
+    steps:
+      - name: Check out main with tags
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Verify release tag and commit
+        id: verify
+        env:
+          TAG: ${{ inputs.tag }}
+        run: bash .github/scripts/release.sh verify-tag
+
+  build:
+    needs: verify
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      ref: ${{ needs.verify.outputs.tag }}
+      artifact_label: ${{ needs.verify.outputs.tag }}
+
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-amd64-dist
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --verify-tag \
+              --title "MCPProxy $TAG" \
+              --generate-notes
+          fi
+          url="$(gh release view "$TAG" --json url --jq .url)"
+          echo "Published release: $url"
+          echo "Published release: $url" >> "$GITHUB_STEP_SUMMARY"
