@@ -1,0 +1,139 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      should_build: ${{ steps.window.outputs.should_build }}
+      sha: ${{ steps.window.outputs.sha }}
+      date: ${{ steps.window.outputs.date }}
+      short_sha: ${{ steps.window.outputs.short_sha }}
+    steps:
+      - name: Check out dev
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Check previous UTC day commits
+        id: window
+        shell: bash
+        run: |
+          set -euo pipefail
+          now_epoch="$(date -u +%s)"
+          end_epoch=$(( (now_epoch / 86400) * 86400 ))
+          start_epoch=$(( end_epoch - 86400 ))
+          date_label="$(date -u -d "@${start_epoch}" +%Y%m%d)"
+          day_label="$(date -u -d "@${start_epoch}" +%F)"
+
+          window=()
+          boundary_sha=""
+          boundary_ts=0
+          while read -r sha ts; do
+            if (( ts >= start_epoch && ts < end_epoch )); then
+              window+=("$sha")
+            fi
+            if (( ts < end_epoch && ts > boundary_ts )); then
+              boundary_ts="$ts"
+              boundary_sha="$sha"
+            fi
+          done < <(git log --format='%H %ct' HEAD)
+
+          if [[ "${#window[@]}" -eq 0 ]]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "No dev commits in ${day_label} (UTC); skipping nightly build." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          [[ -n "$boundary_sha" ]] || { echo "Unable to resolve day-boundary commit" >&2; exit 1; }
+          short_sha="${boundary_sha:0:7}"
+          {
+            echo "should_build=true"
+            echo "sha=$boundary_sha"
+            echo "date=$date_label"
+            echo "short_sha=$short_sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "Nightly ${date_label} builds dev commit ${boundary_sha}." >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      artifact_label: "nightly-${{ needs.prepare.outputs.date }}-${{ needs.prepare.outputs.short_sha }}"
+
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-amd64-dist
+          path: dist
+
+      - name: Publish nightly pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          NIGHTLY_DATE: ${{ needs.prepare.outputs.date }}
+          SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          label="nightly-${NIGHTLY_DATE}-${SHORT_SHA}"
+          notes="Nightly build ${label} from dev commit ${SHA} (UTC day ${NIGHTLY_DATE})."
+          notes+=$'\n\nArtifacts:\n'
+          for file in dist/*; do
+            notes+="- $(basename "$file")"$'\n'
+          done
+
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly dist/* --clobber
+            gh release edit nightly \
+              --prerelease \
+              --latest=false \
+              --title "MCPProxy Nightly (${label})" \
+              --notes "$notes"
+            gh release view nightly --json assets --jq '.assets[].name' | while IFS= read -r asset; do
+              keep=false
+              for file in dist/*; do
+                if [[ "$(basename "$file")" == "$asset" ]]; then
+                  keep=true
+                  break
+                fi
+              done
+              if [[ "$keep" == "false" ]]; then
+                gh release delete-asset nightly "$asset" -y
+              fi
+            done
+          else
+            gh release create nightly dist/* \
+              --target "$SHA" \
+              --prerelease \
+              --latest=false \
+              --title "MCPProxy Nightly (${label})" \
+              --notes "$notes"
+          fi
+
+          url="$(gh release view nightly --json url --jq .url)"
+          echo "Published nightly pre-release: $url"
+          echo "Published nightly pre-release (${label}): $url" >> "$GITHUB_STEP_SUMMARY"
