@@ -1,6 +1,9 @@
 # Codegraph index
 .codegraph/
 
+# OpenChamber runtime data
+.openchamber/
+
 # Go build output
 /bin/
 /build/bin/
