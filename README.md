@@ -372,7 +372,8 @@ http://127.0.0.1:<port>/<mcpname>/mcp
 
 ## 日志、请求审计与脱敏
 
-- 仅在内存中保存，不落盘、不跨重启保留；不提供持久化历史指标或图表。
+- 界面日志与请求审计仅在内存中保存，不落盘、不跨重启保留；不提供持久化历史指标或图表。
+- 进程级诊断日志写入 `%AppData%\MCPProxy\logs\diagnostics.log`（超过 4 MiB 时轮转为 `diagnostics.log.old`），只记录启动/退出、Wails 与 WebView2 错误和 Go 运行时 panic，不包含界面日志或审计条目。
 - 每个服务器保留最近 **200 条日志** 与 **200 条请求审计**，满时环形覆盖最旧记录。
 - 日志单行截断至 **2048 字节**（UTF-8 安全）；审计参数摘要截断至 **512 字符**。
 - 键名（不区分大小写）包含 `token`、`secret`、`password`、`passwd`、`authorization`、`cookie`、`api_key`、`apikey`、`credential` 的递归值替换为 `[REDACTED]`；日志文本中的 `key=value` / `key: value` 形式敏感键值同样脱敏。展开后的 `${VAR}` 密钥值会在日志与错误消息中替换为 `[REDACTED]`。

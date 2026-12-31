@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +30,8 @@ type RunOptions struct {
 	Assets   fs.FS
 	TrayIcon []byte
 	Version  string
+	// Logger receives Wails framework logs; nil keeps Wails' default logger.
+	Logger *slog.Logger
 	// NewApp overrides application.New for tests; nil uses the real Wails app.
 	NewApp func(application.Options) *application.App
 }
@@ -58,6 +62,7 @@ func Run(opts RunOptions) error {
 		return err
 	}
 	shell := &Shell{args: args, trayTrigger: make(chan struct{}, 1)}
+	log.Printf("desktop shell starting configPath=%q hidden=%v", args.ConfigPath, args.Hidden)
 	service := &AppService{shell: shell}
 	newApp := opts.NewApp
 	if newApp == nil {
@@ -66,6 +71,10 @@ func Run(opts RunOptions) error {
 	wailsApp := newApp(application.Options{
 		Name:        appDisplayName,
 		Description: "Local MCP proxy desktop application",
+		Logger:      opts.Logger,
+		ErrorHandler: func(err error) {
+			log.Printf("[wails-error] %v\n%s", err, debug.Stack())
+		},
 		Services: []application.Service{
 			application.NewService(service),
 		},
@@ -75,6 +84,7 @@ func Run(opts RunOptions) error {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: appUniqueID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				log.Printf("second instance launch received; showing existing window")
 				shell.showWindow()
 			},
 		},
@@ -90,6 +100,7 @@ func Run(opts RunOptions) error {
 		},
 	})
 	shell.app = wailsApp
+	log.Printf("wails application initialized")
 
 	engine, err := app.NewEngine(app.Options{
 		ConfigPath:    args.ConfigPath,
@@ -103,13 +114,18 @@ func Run(opts RunOptions) error {
 	if startErr := engine.Start(context.Background()); startErr != nil {
 		log.Printf("MCPProxy started with configuration error: %v", startErr)
 	}
+	snapshot := engine.Snapshot()
+	log.Printf("engine started port=%d listening=%v listenError=%q configError=%q servers=%d",
+		snapshot.Listen.Port, snapshot.Listen.Listening, snapshot.Listen.Error, snapshot.ConfigError, len(snapshot.Instances))
 	shell.createWindow()
 	shell.createTray(opts.TrayIcon)
 	go shell.trayWorker()
 	if err := wailsApp.Run(); err != nil {
+		log.Printf("wails event loop exited with error: %v", err)
 		shell.shutdown()
 		return err
 	}
+	log.Printf("wails event loop exited normally")
 	shell.shutdown()
 	return nil
 }
@@ -130,6 +146,7 @@ func (s *Shell) createWindow() {
 		if s.quitting.Load() {
 			return
 		}
+		log.Printf("main window close requested; hiding to tray")
 		event.Cancel()
 		window.Hide()
 	})
@@ -163,6 +180,7 @@ func (s *Shell) showWindow() {
 
 func (s *Shell) quit() {
 	if s.quitting.CompareAndSwap(false, true) {
+		log.Printf("quit requested; stopping application")
 		if s.app != nil {
 			s.app.Quit()
 		}
@@ -171,9 +189,13 @@ func (s *Shell) quit() {
 
 func (s *Shell) shutdown() {
 	s.shutdownOnce.Do(func() {
+		log.Printf("application shutdown starting")
 		if s.engine != nil {
-			_ = s.engine.Shutdown(context.Background())
+			if err := s.engine.Shutdown(context.Background()); err != nil {
+				log.Printf("engine shutdown error: %v", err)
+			}
 		}
+		log.Printf("application shutdown complete")
 	})
 }
 
