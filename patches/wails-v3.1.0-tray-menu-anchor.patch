@@ -1,0 +1,246 @@
+diff --git a/pkg/application/systemtray_windows.go b/pkg/application/systemtray_windows.go
+index 6aa1ce0cf..17fe98c9e 100644
+--- a/pkg/application/systemtray_windows.go
++++ b/pkg/application/systemtray_windows.go
+@@ -49,24 +49,73 @@ func (s *windowsSystemTray) releaseIcon(handle w32.HICON, owned bool, keep ...w3
+ 	w32.DestroyIcon(handle)
+ }
+ 
++// trayMenuAnchorTolerance is the maximum distance, in physical pixels, between
++// the cursor and the Shell_NotifyIconGetRect rectangle for that rectangle to be
++// trusted as the icon the user clicked. Tray icons are typically 16-24 physical
++// pixels across, so 32 covers an imprecise click at the icon edge while still
++// rejecting a hidden native taskbar rectangle that a third-party tray host
++// (for example MyDockFinder or yasb) mirrors elsewhere on screen.
++const trayMenuAnchorTolerance = 32
++
++// selectTrayMenuAnchor chooses the popup menu anchor in physical screen pixels.
++// It prefers the tray rectangle (keeping native taskbar placement) only when the
++// rectangle is usable and the cursor is inside it or within
++// trayMenuAnchorTolerance. A cursor farther away means the rectangle may belong
++// to a hidden native taskbar while the icon is rendered by a third-party tray
++// host, so the cursor becomes the anchor. A missing cursor keeps a usable
++// rectangle; ok is false only when neither input is usable.
++func selectTrayMenuAnchor(trayBounds *Rect, cursorX, cursorY int, hasCursor bool) (x, y int, ok bool) {
++	hasBounds := trayBounds != nil && trayBounds.Width > 0 && trayBounds.Height > 0
++	if !hasBounds {
++		if hasCursor {
++			return cursorX, cursorY, true
++		}
++		return 0, 0, false
++	}
++	if !hasCursor || isCursorNearTrayBounds(trayBounds, cursorX, cursorY, trayMenuAnchorTolerance) {
++		return trayBounds.X, trayBounds.Y, true
++	}
++	return cursorX, cursorY, true
++}
++
++// isCursorNearTrayBounds reports whether the point lies inside trayBounds or
++// within tolerance physical pixels of its edges.
++func isCursorNearTrayBounds(trayBounds *Rect, x, y, tolerance int) bool {
++	dx := distanceToTrayRange(x, trayBounds.X, trayBounds.X+trayBounds.Width)
++	dy := distanceToTrayRange(y, trayBounds.Y, trayBounds.Y+trayBounds.Height)
++	return dx*dx+dy*dy <= tolerance*tolerance
++}
++
++// distanceToTrayRange returns how far value lies outside the half-open interval
++// [start, end), or 0 when value is inside it.
++func distanceToTrayRange(value, start, end int) int {
++	if value < start {
++		return start - value
++	}
++	if value > end {
++		return value - end
++	}
++	return 0
++}
++
+ func (s *windowsSystemTray) openMenu() {
+ 	if s.menu == nil {
+ 		return
+ 	}
+-	// Get the system tray bounds
++	// Shell_NotifyIconGetRect can return a hidden native taskbar location when
++	// a third-party tray host mirrors the icon (or fail while the icon is in
++	// the overflow flyout), so both the rectangle and the cursor are checked
++	// before choosing where to show the menu.
+ 	trayBounds, err := s.bounds()
+-	if err != nil || trayBounds == nil {
+-		// Shell_NotifyIconGetRect can fail while the icon lives in the
+-		// overflow flyout; fall back to the cursor instead of dropping
+-		// the menu silently.
+-		if x, y, ok := w32.GetCursorPos(); ok {
+-			s.menu.ShowAt(x, y)
+-		}
++	if err != nil {
++		trayBounds = nil
++	}
++	cursorX, cursorY, hasCursor := w32.GetCursorPos()
++	x, y, ok := selectTrayMenuAnchor(trayBounds, cursorX, cursorY, hasCursor)
++	if !ok {
+ 		return
+ 	}
+-
+-	// Show the menu at the tray bounds
+-	s.menu.ShowAt(trayBounds.X, trayBounds.Y)
++	s.menu.ShowAt(x, y)
+ }
+ 
+ func (s *windowsSystemTray) positionWindow(window Window, offset int) error {
+diff --git a/pkg/application/systemtray_windows_test.go b/pkg/application/systemtray_windows_test.go
+new file mode 100644
+index 000000000..c3d268932
+--- /dev/null
++++ b/pkg/application/systemtray_windows_test.go
+@@ -0,0 +1,151 @@
++//go:build windows && !server
++
++package application
++
++import "testing"
++
++func TestSelectTrayMenuAnchor(t *testing.T) {
++	tests := []struct {
++		name       string
++		trayBounds *Rect
++		cursorX    int
++		cursorY    int
++		hasCursor  bool
++		wantX      int
++		wantY      int
++		wantOK     bool
++	}{
++		{
++			name:       "cursor inside rectangle keeps tray anchor",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: 32, Height: 32},
++			cursorX:    1810,
++			cursorY:    1050,
++			hasCursor:  true,
++			wantX:      1800,
++			wantY:      1040,
++			wantOK:     true,
++		},
++		{
++			name:       "cursor exactly at tolerance boundary keeps tray anchor",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: 32, Height: 32},
++			cursorX:    1800 + 32 + trayMenuAnchorTolerance,
++			cursorY:    1050,
++			hasCursor:  true,
++			wantX:      1800,
++			wantY:      1040,
++			wantOK:     true,
++		},
++		{
++			name:       "cursor just beyond tolerance uses cursor",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: 32, Height: 32},
++			cursorX:    1800 + 32 + trayMenuAnchorTolerance + 1,
++			cursorY:    1050,
++			hasCursor:  true,
++			wantX:      1800 + 32 + trayMenuAnchorTolerance + 1,
++			wantY:      1050,
++			wantOK:     true,
++		},
++		{
++			name:       "cursor just beyond diagonal tolerance uses cursor",
++			trayBounds: &Rect{X: 100, Y: 100, Width: 20, Height: 20},
++			cursorX:    100 + 20 + trayMenuAnchorTolerance,
++			cursorY:    100 + 20 + trayMenuAnchorTolerance,
++			hasCursor:  true,
++			wantX:      100 + 20 + trayMenuAnchorTolerance,
++			wantY:      100 + 20 + trayMenuAnchorTolerance,
++			wantOK:     true,
++		},
++		{
++			name:       "nil rectangle falls back to cursor",
++			trayBounds: nil,
++			cursorX:    75,
++			cursorY:    90,
++			hasCursor:  true,
++			wantX:      75,
++			wantY:      90,
++			wantOK:     true,
++		},
++		{
++			name:       "zero width rectangle falls back to cursor",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: 0, Height: 32},
++			cursorX:    75,
++			cursorY:    90,
++			hasCursor:  true,
++			wantX:      75,
++			wantY:      90,
++			wantOK:     true,
++		},
++		{
++			name:       "zero height rectangle falls back to cursor",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: 32, Height: 0},
++			cursorX:    75,
++			cursorY:    90,
++			hasCursor:  true,
++			wantX:      75,
++			wantY:      90,
++			wantOK:     true,
++		},
++		{
++			name:       "negative rectangle falls back to cursor",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: -4, Height: -4},
++			cursorX:    75,
++			cursorY:    90,
++			hasCursor:  true,
++			wantX:      75,
++			wantY:      90,
++			wantOK:     true,
++		},
++		{
++			name:       "cursor failure keeps usable rectangle",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: 32, Height: 32},
++			hasCursor:  false,
++			wantX:      1800,
++			wantY:      1040,
++			wantOK:     true,
++		},
++		{
++			name:      "both inputs missing reports no anchor",
++			hasCursor: false,
++			wantOK:    false,
++		},
++		{
++			name:       "negative monitor coordinates inside rectangle keep tray anchor",
++			trayBounds: &Rect{X: -1900, Y: -40, Width: 32, Height: 32},
++			cursorX:    -1890,
++			cursorY:    -20,
++			hasCursor:  true,
++			wantX:      -1900,
++			wantY:      -40,
++			wantOK:     true,
++		},
++		{
++			name:       "negative monitor coordinates far cursor uses cursor",
++			trayBounds: &Rect{X: -1900, Y: -40, Width: 32, Height: 32},
++			cursorX:    -400,
++			cursorY:    -200,
++			hasCursor:  true,
++			wantX:      -400,
++			wantY:      -200,
++			wantOK:     true,
++		},
++		{
++			name:       "hidden bottom taskbar with top bar cursor uses cursor",
++			trayBounds: &Rect{X: 1800, Y: 1040, Width: 32, Height: 32},
++			cursorX:    1600,
++			cursorY:    12,
++			hasCursor:  true,
++			wantX:      1600,
++			wantY:      12,
++			wantOK:     true,
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			x, y, ok := selectTrayMenuAnchor(tt.trayBounds, tt.cursorX, tt.cursorY, tt.hasCursor)
++			if x != tt.wantX || y != tt.wantY || ok != tt.wantOK {
++				t.Fatalf("selectTrayMenuAnchor() = (%d, %d, %v), want (%d, %d, %v)", x, y, ok, tt.wantX, tt.wantY, tt.wantOK)
++			}
++		})
++	}
++}

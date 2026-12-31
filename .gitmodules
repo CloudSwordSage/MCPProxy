@@ -1,0 +1,4 @@
+[submodule "third_party/wails"]
+	path = third_party/wails
+	url = https://github.com/wailsapp/wails
+	ignore = dirty

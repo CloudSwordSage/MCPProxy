@@ -51,6 +51,10 @@ Get-FileHash -Algorithm SHA256 .\MCPProxy-v0.1.0-windows-amd64-installer.exe
 先按下文“工具链与先决条件”准备 Go 1.26+、Wails CLI v3.1.0、Node.js 20+ 与 WebView2 Runtime，然后在仓库根目录执行：
 
 ```powershell
+# 首次检出或 Wails 子模块更新后：初始化子模块并应用本地托盘定位补丁
+git submodule update --init --recursive
+git -C third_party/wails apply --directory=v3 ../../patches/wails-v3.1.0-tray-menu-anchor.patch
+
 go mod download
 cd frontend; npm install; cd ..
 
@@ -60,6 +64,8 @@ wails3 build
 # 打包：额外生成 NSIS 安装包 bin\MCPProxy-amd64-installer.exe（需要 NSIS/makensis）
 wails3 package
 ```
+
+`go.mod` 通过 `replace github.com/wailsapp/wails/v3 => ./third_party/wails/v3` 使用子模块中的 Wails v3.1.0 源码；上述补丁修复第三方托盘宿主（MyDockFinder、yasb 等）接管托盘图标时的菜单定位，必须在 `go test`、`go vet` 与 `wails3 build/package` 之前应用。补丁内容、幂等校验与 Wails 升级/移除方法见 `patches/README.md`。未初始化子模块时 Go 构建会直接失败；未应用补丁时构建产物仍使用上游托盘定位逻辑。
 
 构建完成后可直接运行 `.\bin\mcpproxy.exe`，或运行生成的 `bin\MCPProxy-amd64-installer.exe` 按向导安装。Linux 与 macOS 的构建方式见下文。
 
@@ -84,7 +90,7 @@ wails3 package
 | 工具 | 要求 | 说明 |
 |---|---|---|
 | Go | **1.26 及以上** | `go.mod` 为 `go 1.26.0`；本仓库验证使用 `go1.26.10`。若本机 `go version` 低于 1.26，可执行 `go env -w GOTOOLCHAIN=go1.26.10`（或 `GOTOOLCHAIN=auto` + `go mod` 自动下载工具链）。 |
-| Wails CLI v3 | **v3.1.0** | 与库 `github.com/wailsapp/wails/v3 v3.1.0` 配套。安装：`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`；升级后确认 `wails3 version` 输出 `v3.1.0`。 |
+| Wails CLI v3 | **v3.1.0** | 与库 `github.com/wailsapp/wails/v3 v3.1.0` 配套；库源码由 `go.mod` 的 `replace` 指向子模块 `third_party/wails/v3`，需初始化子模块并应用 `patches/wails-v3.1.0-tray-menu-anchor.patch`（见 `patches/README.md`）。安装：`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`；升级后确认 `wails3 version` 输出 `v3.1.0`。 |
 | Node.js / npm | Node.js 20+（验证使用 v26.9.0 / npm 12.2.1） | 构建前端与生成绑定。 |
 | WebView2 Runtime | Windows 11 通常内置 | Windows 运行桌面窗口必需；缺少时安装 Microsoft Edge WebView2 Runtime。 |
 | NSIS（可选） | 仅 `wails3 package` 生成安装包时需要 | 不生成安装包可只运行 `wails3 build`。 |
@@ -135,12 +141,20 @@ wails3 package
 说明：
 
 - `wails3 build` 依次执行 `go mod tidy`、图标生成、npm 依赖安装、TypeScript 绑定生成、前端类型检查与 Vite 生产构建，最后编译出 `bin\mcpproxy.exe`。
+- `go.mod` 的 `replace` 指向子模块 `third_party/wails/v3`，构建前需完成子模块初始化并应用本地 Wails 补丁；补丁应用方式与幂等校验见 `patches/README.md`。
 - 前端也可单独执行 `cd frontend; npm run build`（等价于 `vue-tsc && vite build --mode production`）。
 - `bin\`、`frontend\dist\`、`frontend\node_modules\` 等已在 `.gitignore` 中忽略。
 
 ### Linux 与 macOS（跨平台构建说明）
 
 首版仅 Windows 11 纳入运行验收；核心包（`internal/config`、`protocol`、`proxy`、`upstream`、`telemetry`、`app`、`redact`）保持跨平台抽象并通过 `GOOS=linux` / `GOOS=darwin` 交叉编译检查。
+
+跨平台构建前同样需要初始化子模块并应用 Wails 补丁：
+
+```bash
+git submodule update --init --recursive
+git -C third_party/wails apply --directory=v3 ../../patches/wails-v3.1.0-tray-menu-anchor.patch
+```
 
 - **Linux**：安装 Go 1.26+、Wails v3 CLI、Node.js，以及 Wails/WebKitGTK 所需的系统开发库（GTK3/GTK4、WebKitGTK、`pkg-config` 等，具体按 Wails v3 官方文档 `wails3 doctor` 提示安装）。随后在仓库根目录执行 `wails3 build`，产物位于 `bin/mcpproxy`。进程树终止使用 POSIX 进程组（`SIGTERM` / `SIGKILL`）；开机自启通过 XDG autostart `.desktop` 项实现；配置目录为 `$XDG_CONFIG_HOME/MCPProxy/config.json`（默认 `~/.config/MCPProxy/config.json`）。
 - **macOS**：安装 Xcode Command Line Tools、Go 1.26+、Wails v3 CLI、Node.js 后执行 `wails3 build`。开机自启使用 Wails Autostart（SMAppService 或 LaunchAgent）；配置目录为 `~/Library/Application Support/MCPProxy/config.json`；进程树终止使用 POSIX 进程组。
@@ -400,6 +414,7 @@ Wails 绑定方法：`GetSnapshot`、`SaveConfig`、`StartServer`、`StopServer`
 ## 测试与质量验证
 
 ```powershell
+# 需先按“从源码构建与安装”初始化 Wails 子模块并应用补丁
 # Go 静态检查与竞态测试（包含 SDK 夹具集成测试，不启动 Wails 窗口）
 go vet ./...
 go test -race ./...
