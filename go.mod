@@ -28,3 +28,5 @@ require (
 	golang.org/x/term v0.46.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
+
+replace github.com/wailsapp/wails/v3 => ./third_party/wails/v3
