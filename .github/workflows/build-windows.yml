@@ -25,6 +25,20 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          submodules: recursive
+
+      - name: Apply Wails tray menu patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $patch = 'patches/wails-v3.1.0-tray-menu-anchor.patch'
+          git -C third_party/wails apply --directory=v3 --reverse --check ../../$patch 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'Wails tray menu patch already applied'
+            exit 0
+          }
+          git -C third_party/wails apply --directory=v3 ../../$patch
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to apply Wails tray menu patch' }
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -66,6 +80,14 @@ jobs:
           go version
           node --version
           npm --version
+
+      - name: Test Wails tray menu patch
+        shell: pwsh
+        working-directory: third_party/wails/v3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go test ./pkg/application -run TestSelectTrayMenuAnchor -count=1
+          if ($LASTEXITCODE -ne 0) { throw 'Wails tray menu patch tests failed' }
 
       - name: Run Go checks and tests
         shell: pwsh
